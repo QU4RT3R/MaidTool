@@ -132,7 +132,7 @@ td input[type=text]{width:100%}
 .seg button:first-child{border-radius:8px 0 0 8px;margin-left:0}
 .seg button:last-child{border-radius:0 8px 8px 0}
 .seg button.on{background:var(--sky);border-color:var(--sky);color:#fff;position:relative}
-.coordwrap{display:grid;grid-template-columns:220px minmax(0,1fr) 270px;gap:12px;flex:1;min-height:0}
+.coordwrap{display:grid;grid-template-columns:236px minmax(0,1fr) 270px;gap:12px;flex:1;min-height:0}
 .coordwrap>div{min-height:0;overflow:auto}
 .sec{display:flex;flex-direction:column;gap:6px;margin-bottom:16px}
 .sec h4{margin:0;font-size:11px;color:#7a8090;font-weight:500;border-bottom:1px solid var(--line);padding-bottom:4px}
@@ -147,6 +147,9 @@ td input[type=text]{width:100%}
 .c.fix{box-shadow:inset 0 3px 0 rgba(0,0,0,.22),inset 0 0 0 1px rgba(0,0,0,.12)}
 .c.org{outline:2px solid var(--ink);outline-offset:-2px}
 .cm-edit .c,.cm-origin .c{cursor:crosshair}
+.cm-edit .c{touch-action:none}
+.mrow{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;white-space:nowrap}
+.mrow input[type=number]{flex:none}
 #chover{font:600 20px ui-monospace,Consolas,monospace}
 .sw{width:16px;height:16px;border-radius:3px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;color:#2b2d3a}
 .picks{display:flex;flex-wrap:wrap;gap:6px}
@@ -726,6 +729,47 @@ function openFix(k){
     [f?h('button',{class:'pk',onclick:()=>{delete S.fixed[k];closeModal();touch();render();}},'고정 해제'):null,h('button',{onclick:closeModal},'취소'),h('button',{class:'pri',onclick:save},'저장')]);
   (npcSel.value?npcSel:name).focus();
 }
+/* ---------- 맵 크기 바꾸기 ----------
+   위·왼쪽에 줄을 더하거나 빼면 기존 칸이 밀리므로, NPC 배치 · 고정 NPC · 원점을 같이 옮겨서
+   이미 찍어 둔 좌표값(x, y)이 바뀌지 않게 한다. 맵 밖으로 나간 칸의 NPC는 지워진다. */
+function mapEdit(side,n,quiet){
+  const S=C(), R=S.grid.length, W0=S.grid[0].length, fill=S.newFill===0?0:1; n=Math.round(n)||0; if(!n)return 0;
+  if(n<0&&((side==='left'||side==='right')?W0+n<1:R+n<1)){ toast('맵은 최소 1칸은 있어야 해요'); return 0; }
+  if(!quiet)snap();
+  const dc=side==='left'?n:0, dr=side==='top'?n:0;
+  if(side==='top'||side==='bottom'){
+    if(n>0){ const rows=Array.from({length:n},()=>Array(W0).fill(fill)); S.grid=side==='top'?[...rows,...S.grid]:[...S.grid,...rows]; }
+    else S.grid=side==='top'?S.grid.slice(-n):S.grid.slice(0,R+n);
+  }else S.grid=S.grid.map(row=>n>0?(side==='left'?[...Array(n).fill(fill),...row]:[...row,...Array(n).fill(fill)]):(side==='left'?row.slice(-n):row.slice(0,W0+n)));
+  const W=S.grid[0].length, H=S.grid.length; let lost=0;
+  const mv=k=>{ const [c,r]=k.split(',').map(Number), nc=c+dc, nr=r+dr; return nc>=0&&nr>=0&&nc<W&&nr<H?nc+','+nr:null; };
+  const remap=o=>{ const out={}; for(const k in o){ const nk=mv(k); if(nk)out[nk]=o[k]; else lost++; } return out; };
+  for(const d in S.daily)for(const s in S.daily[d])S.daily[d][s]=remap(S.daily[d][s]);
+  S.fixed=remap(S.fixed);
+  S.origin={c:S.origin.c+dc,r:S.origin.r+dr}; // 원점 칸이 잘려 나가도 기준점은 그대로 둔다 (좌표값 유지)
+  S.example=false;
+  if(!quiet){ touch(); render(); toast('맵 크기: 가로 '+W+' × 세로 '+H+'칸'+(lost?' · 맵 밖으로 나간 NPC '+lost+'개를 지웠어요':''),true); }
+  return lost;
+}
+function setMapSize(W,H){ const S=C(); W=Math.max(1,Math.min(300,Math.round(W)||1)); H=Math.max(1,Math.min(300,Math.round(H)||1));
+  const dw=W-S.grid[0].length, dh=H-S.grid.length; if(!dw&&!dh)return; snap(); const lost=mapEdit('right',dw,true)+mapEdit('bottom',dh,true);
+  touch(); render(); toast('맵 크기: 가로 '+W+' × 세로 '+H+'칸'+(lost?' · 맵 밖으로 나간 NPC '+lost+'개를 지웠어요':''),true); }
+function mapSizeSec(){
+  const S=C(), W=S.grid[0].length, H=S.grid.length;
+  const wIn=h('input',{type:'number',min:1,max:300,value:W,style:'width:50px;padding:5px 4px'}), hIn=h('input',{type:'number',min:1,max:300,value:H,style:'width:50px;padding:5px 4px'});
+  const nIn=h('input',{type:'number',min:1,max:50,value:ui.mapStep||1,style:'width:52px',title:'한 번에 늘리거나 줄일 줄 수'}); nIn.addEventListener('change',()=>{ui.mapStep=Math.max(1,Math.min(50,+nIn.value||1));});
+  const step=()=>ui.mapStep||1;
+  const pm=(side,label)=>h('div',{class:'mrow'},h('span',{style:'min-width:40px'},label),
+    h('button',{class:'sm',title:label+'에 줄 추가',onclick:()=>mapEdit(side,step())},'+'),h('button',{class:'sm',title:label+'에서 줄 삭제',onclick:()=>mapEdit(side,-step())},'−'));
+  return h('div',{class:'sec'},h('h4',{},'맵 크기'),
+    h('div',{class:'mrow'},'가로',wIn,'×',hIn,'칸',h('button',{class:'sm pri',onclick:()=>setMapSize(+wIn.value,+hIn.value)},'적용')),
+    h('span',{class:'muted'},'숫자로 바꾸면 오른쪽 · 아래쪽에서 늘거나 줄어요.'),
+    h('div',{class:'mrow',style:'margin-top:4px'},'한 번에',nIn,'줄씩'),
+    h('div',{style:'display:grid;grid-template-columns:1fr 1fr;gap:4px 10px'},pm('top','위'),pm('bottom','아래'),pm('left','왼쪽'),pm('right','오른쪽')),
+    h('div',{class:'mrow',style:'margin-top:4px'},'새 칸',h('div',{class:'seg'},[[1,'비어 있음'],[0,'스폰 불가']].map(([v,l])=>h('button',{class:(S.newFill===0?0:1)===v?'on':'',onclick:()=>{S.newFill=v;touch();render();}},l)))),
+    h('span',{class:'muted'},'위·왼쪽을 늘려도 이미 찍은 NPC의 x, y 값은 그대로예요(원점이 같이 움직여요). "맵 수정"에서는 누른 채로 끌면 여러 칸을 한 번에 칠할 수 있어요.'));
+}
+
 function coordView(){
   const S=C(), rowsN=S.grid.length, colsN=S.grid[0]?S.grid[0].length:0, d=cday(), order=Object.keys(d), dd=S.daily[ui.date]||{};
   let html='';
@@ -737,6 +781,14 @@ function coordView(){
     else html+=`<button class="c off${o}"${at}></button>`; }
   const g=h('div',{id:'cgrid',class:'cm-'+cmode,style:`--cols:${colsN};--cell:${S.cell}px;--cell-op:${S.bg?S.cellOp/100:1}`}); g.innerHTML=html;
   const cellOf=e=>{const t=e.target.closest('.c');return t?{c:+t.dataset.c,r:+t.dataset.r}:null;};
+  let paint=null; const changed=new Set();
+  const paintAt=el=>{ const t=el&&el.closest&&el.closest('#cgrid .c'); if(!t)return; const c=+t.dataset.c, r=+t.dataset.r;
+    if(S.grid[r][c]===paint)return; S.grid[r][c]=paint; changed.add(c+','+r); t.className='c '+(paint?'off':'blk')+((c===S.origin.c&&r===S.origin.r)?' org':''); };
+  const endPaint=()=>{ if(paint===null)return; paint=null; document.body.style.userSelect=''; window.removeEventListener('pointerup',endPaint); window.removeEventListener('pointercancel',endPaint);
+    if(!changed.size)return; for(const k of changed){ const [c,r]=k.split(',').map(Number); if(!S.grid[r][c]){ delete S.fixed[k]; wipeCell(k); } } S.example=false; touch(); render(); };
+  g.addEventListener('pointerdown',e=>{ if(cmode!=='edit'||e.button)return; const p=cellOf(e); if(!p)return; e.preventDefault(); snap(); changed.clear(); paint=S.grid[p.r][p.c]?0:1; document.body.style.userSelect='none'; try{getSelection().removeAllRanges();}catch(x){} paintAt(e.target);
+    window.addEventListener('pointerup',endPaint); window.addEventListener('pointercancel',endPaint); });
+  g.addEventListener('pointermove',e=>{ if(paint!==null)paintAt(document.elementFromPoint(e.clientX,e.clientY)); });
   g.addEventListener('pointerdown',e=>{const p=cellOf(e);longFired=false;clearTimeout(pressT); if(!p||cmode!=='place'||!S.grid[p.r][p.c]||e.button)return; pressT=setTimeout(()=>{longFired=true;openFix(p.c+','+p.r);},500);});
   ['pointerup','pointerleave','pointercancel'].forEach(n=>g.addEventListener(n,()=>clearTimeout(pressT)));
   g.addEventListener('contextmenu',e=>{const p=cellOf(e);if(!p)return;e.preventDefault();clearTimeout(pressT);if(cmode==='place'&&S.grid[p.r][p.c]){longFired=true;openFix(p.c+','+p.r);}});
@@ -745,7 +797,7 @@ function coordView(){
   g.addEventListener('click',e=>{
     const p=cellOf(e); if(!p)return; if(longFired){longFired=false;return;} const k=p.c+','+p.r;
     if(cmode==='origin'){S.origin={c:p.c,r:p.r};cmode='place';touch();render();toast('이 칸이 (0, 0)이에요');return;}
-    if(cmode==='edit'){S.grid[p.r][p.c]=S.grid[p.r][p.c]?0:1;S.example=false;if(!S.grid[p.r][p.c]){delete S.fixed[k];wipeCell(k);}touch();render();return;}
+    if(cmode==='edit')return; // 맵 수정은 누르기 · 끌기(pointerdown)에서 처리
     if(!S.grid[p.r][p.c])return;
     if(S.fixed[k]&&fixOn(S.fixed[k],S.slot,ui.date)){toast('고정 NPC 칸이에요. 꾹 눌러서 수정하세요.');return;}
     const D=S.daily[ui.date]||(S.daily[ui.date]={}), dy=D[S.slot]||(D[S.slot]={});
@@ -763,8 +815,10 @@ function coordView(){
   const opIn=h('input',{type:'range',min:10,max:100,step:5,value:S.cellOp,style:'flex:1;padding:0'}); opIn.addEventListener('input',()=>{S.cellOp=+opIn.value;g.style.setProperty('--cell-op',S.bg?S.cellOp/100:1);touch();});
   const left=h('div',{class:'panel','data-sc':'cleft'},
     h('div',{class:'sec'},h('h4',{},'파일'),h('button',{onclick:coordOpen},'파일 열기',h('div',{class:'muted'},'맵(0·1 텍스트) · 좌표 설정기 세이브')),h('span',{class:'muted'},(S.example?'예시 맵 · ':'')+'가로 '+colsN+' × 세로 '+rowsN+'칸')),
+    mapSizeSec(),
     h('div',{class:'sec'},h('h4',{},'찍을 손님'),sel([['','직접 입력 (NPC 1, 2…)'],...db.npcs.map(n=>[n.id,n.name||n.id])],npcOf(ui.coordNpc)?ui.coordNpc:'',v=>ui.coordNpc=v),h('span',{class:'muted'},'데이터베이스의 손님을 고르면 그 ID로 배치돼요.')),
     h('div',{class:'sec'},h('h4',{},'좌표 기준'),
+      o.c<0||o.r<0||o.c>L||o.r>B?h('span',{class:'warnbox'},'원점(0, 0)이 맵 밖에 있어요. 줄을 지워도 좌표값이 바뀌지 않게 그대로 둔 거예요. 필요하면 아래에서 다시 정하세요.'):null,
       h('div',{class:'row'},h('label',{},'(0,0) 위치'),sel([['tl','왼쪽 위'],['bl','왼쪽 아래'],['tr','오른쪽 위'],['br','오른쪽 아래'],['custom','직접 지정']],ov,v=>{ if(v==='custom'){cmode='origin';toast('(0, 0)으로 삼을 칸을 누르세요');} else S.origin={tl:{c:0,r:0},bl:{c:0,r:B},tr:{c:L,r:0},br:{c:L,r:B}}[v]; })),
       h('div',{class:'row'},h('label',{},'X가 커지는 방향'),sel([['1','오른쪽'],['-1','왼쪽']],String(S.xDir),v=>S.xDir=+v)),
       h('div',{class:'row'},h('label',{},'Y가 커지는 방향'),sel([['-1','위'],['1','아래']],String(S.yDir),v=>S.yDir=+v))),
