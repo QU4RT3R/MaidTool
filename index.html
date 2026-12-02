@@ -147,7 +147,10 @@ td input[type=text]{width:100%}
 .c.fix{box-shadow:inset 0 3px 0 rgba(0,0,0,.22),inset 0 0 0 1px rgba(0,0,0,.12)}
 .c.org{outline:2px solid var(--ink);outline-offset:-2px}
 .cm-edit .c,.cm-origin .c{cursor:crosshair}
-.cm-edit .c{touch-action:none}
+.cm-edit .c,.cm-mark .c{touch-action:none}
+.cm-mark .c{cursor:cell}
+#cgrid .c{position:relative}
+#cgrid .c.mkz::after{content:'';position:absolute;inset:2px;border:3px solid var(--mk);border-radius:3px;background:color-mix(in srgb,var(--mk) 30%,transparent);pointer-events:none}
 .mrow{display:flex;gap:4px;align-items:center;flex-wrap:nowrap;white-space:nowrap}
 .mrow input[type=number]{flex:none}
 #chover{font:600 20px ui-monospace,Consolas,monospace}
@@ -698,7 +701,7 @@ function coordOpen(){
       return; }
     const g=parseGridText(t);
     if(!g.length||!g[0].length||/[^01\s,;]/.test(t)){toast('0과 1로 된 맵 파일을 찾지 못했어요');return;}
-    snap(); S.grid=g; S.example=false; S.daily={}; S.fixed={}; S.origin=S.yDir===1?{c:0,r:0}:{c:0,r:g.length-1};
+    snap(); S.grid=g; S.example=false; S.daily={}; S.fixed={}; S.origin=S.yDir===1?{c:0,r:0}:{c:0,r:g.length-1}; ensureLayers(S);
     touch(); render(); toast('맵을 만들었어요: '+g[0].length+' × '+g.length+'칸',true); });
 }
 function openFix(k){
@@ -729,6 +732,39 @@ function openFix(k){
     [f?h('button',{class:'pk',onclick:()=>{delete S.fixed[k];closeModal();touch();render();}},'고정 해제'):null,h('button',{onclick:closeModal},'취소'),h('button',{class:'pri',onclick:save},'저장')]);
   (npcSel.value?npcSel:name).focus();
 }
+/* ---------- 마킹 구역 (식물 스폰 가능 · 손님 이동 가능 …) ----------
+   맵과 같은 크기의 0/1 격자를 여러 장 겹쳐 둔다. 0 = 불가, 1 = 가능. 텍스트(숫자 격자)로 내보낸다. */
+const LAYER_DEF=[{id:'plant',name:'식물 스폰 가능',color:'#3fa45b',file:'PlantSpawnGrid'},{id:'guest',name:'손님 이동 가능',color:'#e8902a',file:'GuestWalkGrid'}];
+function fitGrid(G,W,H){ const out=[]; for(let r=0;r<H;r++){ const row=(G&&G[r])||[]; out.push(Array.from({length:W},(_,c)=>row[c]?1:0)); } return out; }
+function ensureLayers(S){ if(!S||!S.grid||!S.grid.length)return; const W=S.grid[0].length, H=S.grid.length;
+  if(!Array.isArray(S.layers))S.layers=LAYER_DEF.map(l=>Object.assign({},l,{grid:null}));
+  for(const L of S.layers){ if(!L.grid||L.grid.length!==H||(L.grid[0]||[]).length!==W)L.grid=fitGrid(L.grid,W,H); }
+  if(!S.layers.some(L=>L.id===S.layerSel))S.layerSel=(S.layers[0]||{}).id; }
+const layerOf=S=>(S.layers||[]).find(L=>L.id===S.layerSel)||null;
+const gridText=G=>G.map(r=>r.map(v=>v?1:0).join('')).join('\n');
+const layerCount=L=>L.grid.reduce((a,r)=>a+r.filter(Boolean).length,0);
+function tfGrid(G,side,n,fill){ const R=G.length, W0=(G[0]||[]).length; // 맵 크기 바꾸기와 같은 방식으로 격자를 늘리고 줄인다
+  if(side==='top'||side==='bottom'){ if(n>0){ const rows=Array.from({length:n},()=>Array(W0).fill(fill)); return side==='top'?[...rows,...G]:[...G,...rows]; } return side==='top'?G.slice(-n):G.slice(0,R+n); }
+  return G.map(row=>n>0?(side==='left'?[...Array(n).fill(fill),...row]:[...row,...Array(n).fill(fill)]):(side==='left'?row.slice(-n):row.slice(0,W0+n))); }
+function importLayer(L){ pickFile('.txt,.csv,text/plain','text',t=>{ const S=C(), g=parseGridText(t.replace(/^\ufeff/,'')); if(!g.length||!g[0].length){toast('0과 1로 된 줄을 찾지 못했어요');return;}
+  const W=S.grid[0].length, H=S.grid.length, same=g.length===H&&g[0].length===W; snap(); L.grid=fitGrid(g,W,H); touch(); render();
+  toast(L.name+'을(를) 불러왔어요'+(same?'':' · 크기가 달라서 맵('+W+'×'+H+')에 맞춰 잘랐거나 0으로 채웠어요 (파일 '+g[0].length+'×'+g.length+')'),true); }); }
+function markSec(){
+  const S=C(); ensureLayers(S);
+  return h('div',{class:'sec'},h('h4',{},'마킹 구역 (0 = 불가, 1 = 가능)'),
+    S.layers.map((L,i)=>{ const on=S.layerSel===L.id, col=h('input',{type:'color',value:L.color,title:'표시 색',style:'width:26px;height:22px;flex:none'}); col.addEventListener('input',()=>{L.color=col.value;touch();}); col.addEventListener('change',render);
+      return h('div',{style:'border:1px solid '+(on?L.color:'var(--line)')+';border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px'},
+        h('div',{class:'mrow'},col,inp(L,'name',{style:'flex:1;min-width:0;width:100%',rerender:true}),h('span',{class:'muted'},layerCount(L)+'칸')),
+        h('div',{class:'mrow',style:'flex-wrap:wrap'},
+          h('button',{class:'sm'+(on&&(cmode==='mark'||S.layerShow)?' pri':''),onclick:()=>{ if(cmode!=='mark'&&on)S.layerShow=!S.layerShow; else {S.layerSel=L.id; S.layerShow=true;} touch(); render(); }},cmode==='mark'?(on?'칠하는 중':'이걸 칠하기'):(on&&S.layerShow?'보는 중':'보기')),
+          h('button',{class:'sm',onclick:()=>saveFile((fclean(L.file)||'Grid'+(i+1))+'.txt',gridText(L.grid))},'텍스트 받기'),
+          h('button',{class:'sm',onclick:()=>importLayer(L)},'불러오기'),
+          h('button',{class:'sm ghost',title:'전부 0으로',onclick:()=>{snap();L.grid=fitGrid(null,S.grid[0].length,S.grid.length);touch();render();toast(L.name+'을(를) 비웠어요',true);}},'비우기'),
+          LAYER_DEF.some(d=>d.id===L.id)?null:h('button',{class:'sm ghost',title:'마킹 삭제',onclick:()=>{snap();S.layers.splice(i,1);ensureLayers(S);touch();render();toast('마킹을 지웠어요',true);}},'✕'))); }),
+    h('div',{class:'mrow'},h('button',{class:'sm',onclick:()=>{ const n=S.layers.length+1; S.layers.push({id:'L'+Date.now().toString(36),name:'새 마킹 '+n,color:'#8a63c9',file:'Grid'+n,grid:null}); ensureLayers(S); S.layerSel=S.layers[S.layers.length-1].id; S.layerShow=true; touch(); render(); }},'+ 마킹 추가')),
+    h('span',{class:'muted'},'위 "마킹" 모드에서 칸을 누르거나 끌어서 칠해요. 텍스트는 맵과 같은 방향(첫 줄 = 맨 위 줄)으로 한 줄에 0·1이 이어서 나가요. 내보내기 파일 이름은 "내보내기" 창에서 바꿀 수 있어요.'));
+}
+
 /* ---------- 맵 크기 바꾸기 ----------
    위·왼쪽에 줄을 더하거나 빼면 기존 칸이 밀리므로, NPC 배치 · 고정 NPC · 원점을 같이 옮겨서
    이미 찍어 둔 좌표값(x, y)이 바뀌지 않게 한다. 맵 밖으로 나간 칸의 NPC는 지워진다. */
@@ -737,10 +773,7 @@ function mapEdit(side,n,quiet){
   if(n<0&&((side==='left'||side==='right')?W0+n<1:R+n<1)){ toast('맵은 최소 1칸은 있어야 해요'); return 0; }
   if(!quiet)snap();
   const dc=side==='left'?n:0, dr=side==='top'?n:0;
-  if(side==='top'||side==='bottom'){
-    if(n>0){ const rows=Array.from({length:n},()=>Array(W0).fill(fill)); S.grid=side==='top'?[...rows,...S.grid]:[...S.grid,...rows]; }
-    else S.grid=side==='top'?S.grid.slice(-n):S.grid.slice(0,R+n);
-  }else S.grid=S.grid.map(row=>n>0?(side==='left'?[...Array(n).fill(fill),...row]:[...row,...Array(n).fill(fill)]):(side==='left'?row.slice(-n):row.slice(0,W0+n)));
+  ensureLayers(S); S.grid=tfGrid(S.grid,side,n,fill); for(const L of S.layers)L.grid=tfGrid(L.grid,side,n,0); // 마킹 구역도 같이
   const W=S.grid[0].length, H=S.grid.length; let lost=0;
   const mv=k=>{ const [c,r]=k.split(',').map(Number), nc=c+dc, nr=r+dr; return nc>=0&&nr>=0&&nc<W&&nr<H?nc+','+nr:null; };
   const remap=o=>{ const out={}; for(const k in o){ const nk=mv(k); if(nk)out[nk]=o[k]; else lost++; } return out; };
@@ -771,22 +804,25 @@ function mapSizeSec(){
 }
 
 function coordView(){
-  const S=C(), rowsN=S.grid.length, colsN=S.grid[0]?S.grid[0].length:0, d=cday(), order=Object.keys(d), dd=S.daily[ui.date]||{};
+  const S=C(); ensureLayers(S); const rowsN=S.grid.length, colsN=S.grid[0]?S.grid[0].length:0, d=cday(), order=Object.keys(d), dd=S.daily[ui.date]||{};
+  const VL=cmode==='mark'||S.layerShow?layerOf(S):null; // 지금 보이는 마킹
   let html='';
-  for(let r=0;r<rowsN;r++)for(let c=0;c<colsN;c++){ const k=c+','+r,o=(c===S.origin.c&&r===S.origin.r)?' org':'',at=` data-c="${c}" data-r="${r}"`;
+  for(let r=0;r<rowsN;r++)for(let c=0;c<colsN;c++){ const k=c+','+r,o=((c===S.origin.c&&r===S.origin.r)?' org':'')+(VL&&VL.grid[r][c]?' mkz':''),at=` data-c="${c}" data-r="${r}"`;
     if(!S.grid[r][c]){html+=`<div class="c blk${o}"${at}></div>`;continue;}
     const f=S.fixed[k]&&fixOn(S.fixed[k],S.slot,ui.date)?S.fixed[k]:null;
     if(f)html+=`<button class="c fix${o}"${at} style="background:${esc(f.color)}" title="${esc(cname(f))} (고정)">${esc(f.icon||'')}</button>`;
     else if(d[k])html+=`<button class="c on${o}"${at} title="${esc(cname(d[k]))}">${order.indexOf(k)+1}</button>`;
     else html+=`<button class="c off${o}"${at}></button>`; }
-  const g=h('div',{id:'cgrid',class:'cm-'+cmode,style:`--cols:${colsN};--cell:${S.cell}px;--cell-op:${S.bg?S.cellOp/100:1}`}); g.innerHTML=html;
+  const g=h('div',{id:'cgrid',class:'cm-'+cmode,style:`--cols:${colsN};--cell:${S.cell}px;--cell-op:${S.bg?S.cellOp/100:1};--mk:${VL?VL.color:'transparent'}`}); g.innerHTML=html;
   const cellOf=e=>{const t=e.target.closest('.c');return t?{c:+t.dataset.c,r:+t.dataset.r}:null;};
   let paint=null; const changed=new Set();
-  const paintAt=el=>{ const t=el&&el.closest&&el.closest('#cgrid .c'); if(!t)return; const c=+t.dataset.c, r=+t.dataset.r;
-    if(S.grid[r][c]===paint)return; S.grid[r][c]=paint; changed.add(c+','+r); t.className='c '+(paint?'off':'blk')+((c===S.origin.c&&r===S.origin.r)?' org':''); };
+  const PG=()=>cmode==='mark'?VL.grid:S.grid; // 칠할 격자
+  const paintAt=el=>{ const t=el&&el.closest&&el.closest('#cgrid .c'); if(!t)return; const c=+t.dataset.c, r=+t.dataset.r, G=PG();
+    if(G[r][c]===paint)return; G[r][c]=paint; changed.add(c+','+r);
+    if(cmode==='mark')t.classList.toggle('mkz',!!paint); else t.className='c '+(paint?'off':'blk')+((c===S.origin.c&&r===S.origin.r)?' org':'')+(VL&&VL.grid[r][c]?' mkz':''); };
   const endPaint=()=>{ if(paint===null)return; paint=null; document.body.style.userSelect=''; window.removeEventListener('pointerup',endPaint); window.removeEventListener('pointercancel',endPaint);
-    if(!changed.size)return; for(const k of changed){ const [c,r]=k.split(',').map(Number); if(!S.grid[r][c]){ delete S.fixed[k]; wipeCell(k); } } S.example=false; touch(); render(); };
-  g.addEventListener('pointerdown',e=>{ if(cmode!=='edit'||e.button)return; const p=cellOf(e); if(!p)return; e.preventDefault(); snap(); changed.clear(); paint=S.grid[p.r][p.c]?0:1; document.body.style.userSelect='none'; try{getSelection().removeAllRanges();}catch(x){} paintAt(e.target);
+    if(!changed.size)return; if(cmode==='edit'){ for(const k of changed){ const [c,r]=k.split(',').map(Number); if(!S.grid[r][c]){ delete S.fixed[k]; wipeCell(k); } } S.example=false; } touch(); render(); };
+  g.addEventListener('pointerdown',e=>{ if(!(cmode==='edit'||(cmode==='mark'&&VL))||e.button)return; const p=cellOf(e); if(!p)return; e.preventDefault(); snap(); changed.clear(); paint=PG()[p.r][p.c]?0:1; document.body.style.userSelect='none'; try{getSelection().removeAllRanges();}catch(x){} paintAt(e.target);
     window.addEventListener('pointerup',endPaint); window.addEventListener('pointercancel',endPaint); });
   g.addEventListener('pointermove',e=>{ if(paint!==null)paintAt(document.elementFromPoint(e.clientX,e.clientY)); });
   g.addEventListener('pointerdown',e=>{const p=cellOf(e);longFired=false;clearTimeout(pressT); if(!p||cmode!=='place'||!S.grid[p.r][p.c]||e.button)return; pressT=setTimeout(()=>{longFired=true;openFix(p.c+','+p.r);},500);});
@@ -797,7 +833,7 @@ function coordView(){
   g.addEventListener('click',e=>{
     const p=cellOf(e); if(!p)return; if(longFired){longFired=false;return;} const k=p.c+','+p.r;
     if(cmode==='origin'){S.origin={c:p.c,r:p.r};cmode='place';touch();render();toast('이 칸이 (0, 0)이에요');return;}
-    if(cmode==='edit')return; // 맵 수정은 누르기 · 끌기(pointerdown)에서 처리
+    if(cmode==='edit'||cmode==='mark')return; // 맵 수정 · 마킹은 누르기 · 끌기(pointerdown)에서 처리
     if(!S.grid[p.r][p.c])return;
     if(S.fixed[k]&&fixOn(S.fixed[k],S.slot,ui.date)){toast('고정 NPC 칸이에요. 꾹 눌러서 수정하세요.');return;}
     const D=S.daily[ui.date]||(S.daily[ui.date]={}), dy=D[S.slot]||(D[S.slot]={});
@@ -809,13 +845,16 @@ function coordView(){
   const legend=h('div',{class:'legend'}); legend.innerHTML='<span><i style="background:#f6b8b8"></i>스폰 불가</span><span><i style="background:#b5d2f7"></i>비어 있음</span><span><i style="background:#b4e3bd"></i>NPC 배치됨</span><span>꾹 누르기(또는 우클릭) = 고정 NPC</span>';
   const head=h('div',{class:'row',style:'margin-bottom:6px'},h('h2',{},dlw(ui.date)),
     seg(SLOTS.map(([id,n])=>[id,n+(hasAny(dd[id])?' ·':'')]),S.slot,v=>{S.slot=v;touch();render();}),
-    h('span',{class:'muted'},'클릭 동작'),seg([['place','NPC 배치'],['edit','맵 수정'],['origin','원점 지정']],cmode,v=>{cmode=v;render();}),legend);
+    h('span',{class:'muted'},'클릭 동작'),seg([['place','NPC 배치'],['edit','맵 수정'],['mark','마킹'],['origin','원점 지정']],cmode,v=>{cmode=v;render();}),
+    cmode==='mark'?h('div',{class:'seg'},S.layers.map(L=>h('button',{class:S.layerSel===L.id?'on':'',style:S.layerSel===L.id?'background:'+L.color+';border-color:'+L.color:'',onclick:()=>{S.layerSel=L.id;touch();render();}},L.name))):null,
+    VL?h('span',{class:'tag',style:'background:'+VL.color+';color:#fff'},(cmode==='mark'?'칠하는 중: ':'보는 중: ')+VL.name):null,legend);
   const L=colsN-1,B=rowsN-1,o=S.origin, ov=o.c===0&&o.r===0?'tl':o.c===0&&o.r===B?'bl':o.c===L&&o.r===0?'tr':o.c===L&&o.r===B?'br':'custom';
   const cellIn=h('input',{type:'number',min:6,max:200,value:S.cell}); cellIn.addEventListener('change',()=>{S.cell=Math.min(200,Math.max(6,+cellIn.value||32));touch();render();});
   const opIn=h('input',{type:'range',min:10,max:100,step:5,value:S.cellOp,style:'flex:1;padding:0'}); opIn.addEventListener('input',()=>{S.cellOp=+opIn.value;g.style.setProperty('--cell-op',S.bg?S.cellOp/100:1);touch();});
   const left=h('div',{class:'panel','data-sc':'cleft'},
     h('div',{class:'sec'},h('h4',{},'파일'),h('button',{onclick:coordOpen},'파일 열기',h('div',{class:'muted'},'맵(0·1 텍스트) · 좌표 설정기 세이브')),h('span',{class:'muted'},(S.example?'예시 맵 · ':'')+'가로 '+colsN+' × 세로 '+rowsN+'칸')),
     mapSizeSec(),
+    markSec(),
     h('div',{class:'sec'},h('h4',{},'찍을 손님'),sel([['','직접 입력 (NPC 1, 2…)'],...db.npcs.map(n=>[n.id,n.name||n.id])],npcOf(ui.coordNpc)?ui.coordNpc:'',v=>ui.coordNpc=v),h('span',{class:'muted'},'데이터베이스의 손님을 고르면 그 ID로 배치돼요.')),
     h('div',{class:'sec'},h('h4',{},'좌표 기준'),
       o.c<0||o.r<0||o.c>L||o.r>B?h('span',{class:'warnbox'},'원점(0, 0)이 맵 밖에 있어요. 줄을 지워도 좌표값이 바뀌지 않게 그대로 둔 거예요. 필요하면 아래에서 다시 정하세요.'):null,
@@ -1338,23 +1377,26 @@ function exportFiles(){ // 표시 이름(label)과 내보내기 파일 이름(fi
   const it=(label,obj,key,def,text)=>({key,label,def,text,raw:()=>obj[key]??'',set:v=>{obj[key]=v;},get file(){return fclean(obj[key])||def;}});
   return {db:[...NKL().map(([k,l])=>it(l,db.nfile,k,NFILE[k],npcCSV(k))),...db.tables.filter(t=>t.kind!=='date').map(t=>it(t.name||'이름 없는 표',t,'file',fclean(t.name)||'table',toCSV([t.cols,...t.rows])))],
     date:[...db.tables.filter(t=>t.kind==='date').map(t=>it(t.name||'날짜',t,'file','DateDataTable',toCSV([t.cols,...t.rows]))),it('날짜별 방문자',db.xfile,'visits',XFILE.visits,visitsCSV()),it('날짜별 NPC 배치',db.xfile,'spawn',XFILE.spawn,spawnCSV()),it('고정 NPC',db.xfile,'fixed',XFILE.fixed,fixedCSV())],
-    dlg:[it('대사',db.xfile,'lines',XFILE.lines,linesCSV()),it('이벤트 목록',db.xfile,'events',XFILE.events,eventsCSV())]};
+    dlg:[it('대사',db.xfile,'lines',XFILE.lines,linesCSV()),it('이벤트 목록',db.xfile,'events',XFILE.events,eventsCSV())],
+    map:(()=>{ const S=C(); ensureLayers(S); return [Object.assign(it('NPC 스폰 가능 (맵)',S,'gridFile','NpcSpawnGrid',gridText(S.grid)),{ext:'.txt'}),...S.layers.map((L,i)=>Object.assign(it(L.name,L,'file','Grid'+(i+1),gridText(L.grid)),{ext:'.txt'}))]; })()};
 }
 function zipOf(groups){ const enc=new TextEncoder(), used={};
-  return zipStore(groups.flatMap(([dir,fs])=>fs.map(f=>{ let base=f.name?f.name.replace(/\.[^.]+$/,''):f.file, ext=f.name?f.name.slice(base.length):'.csv', n=(dir?dir+'/':'')+base, r=n, i=2; while(used[r+ext])r=n+'_'+(i++); used[r+ext]=1;
+  return zipStore(groups.flatMap(([dir,fs])=>fs.map(f=>{ let base=f.name?f.name.replace(/\.[^.]+$/,''):f.file, ext=f.name?f.name.slice(base.length):(f.ext||'.csv'), n=(dir?dir+'/':'')+base, r=n, i=2; while(used[r+ext])r=n+'_'+(i++); used[r+ext]=1;
     return {name:r+ext,data:enc.encode((ext==='.csv'?'﻿':'')+f.text)}; }))); }
 function exportModal(){
   const F=exportFiles(), nm=db.name||'merongdi';
   const row=f=>{ const e=h('input',{type:'text',value:f.raw(),placeholder:f.def,style:'width:210px'}); e.addEventListener('input',()=>{f.set(e.value);touch();});
-    return h('div',{class:'row'},h('span',{class:'grow'},f.label),e,h('span',{class:'muted'},'.csv'),h('span',{class:'muted',style:'min-width:36px;text-align:right'},Math.max(0,f.text.split('\r\n').length-1)+'행'),h('button',{class:'sm',onclick:()=>saveFile(f.file+'.csv','﻿'+f.text)},'받기')); };
+    const ext=f.ext||'.csv';
+    return h('div',{class:'row'},h('span',{class:'grow'},f.label),e,h('span',{class:'muted'},ext),h('span',{class:'muted',style:'min-width:36px;text-align:right'},ext==='.csv'?Math.max(0,f.text.split('\r\n').length-1)+'행':f.text.split('\n').length+'줄'),h('button',{class:'sm',onclick:()=>saveFile(f.file+ext,(ext==='.csv'?'﻿':'')+f.text)},'받기')); };
   const sec=(title,fs,dir)=>h('div',{class:'sec'},h('h4',{},title),fs.map(row),fs.length>1?h('div',{},h('button',{class:'sm',onclick:()=>saveFile(nm+'_'+dir+'.zip',zipOf([['',fs]]))},'이 묶음만 ZIP으로')):null);
   modal('내보내기',h('div',{},
       h('p',{class:'muted'},'왼쪽은 표시 이름, 입력칸은 내보낼 파일 이름이에요. 비워 두면 회색으로 보이는 기본 이름을 씁니다.'),
       sec('데이터베이스 — 손님 4분류 + 내가 만든 표',F.db,'database'),
       sec('날짜 데이터 — 날짜 표 + 날짜별 방문자 + 좌표 툴의 NPC 배치',F.date,'date'),
+      sec('맵 — 0 = 불가, 1 = 가능 (텍스트)',F.map,'map'),
       sec('대사 · 이벤트',F.dlg,'dialogue'),
       h('div',{class:'sec'},h('h4',{},'기타'),h('div',{class:'row'},h('button',{class:'sm',onclick:()=>saveFile(nm+'_unity.json',JSON.stringify(unityExport(),null,2))},'Unity JSON 받기')))),
-    h('button',{class:'pri',onclick:()=>saveFile(nm+'_all.zip',zipOf([['database',F.db],['date',F.date],['dialogue',F.dlg],['',[{name:'unity.json',text:JSON.stringify(unityExport(),null,2)},{name:'save.json',text:JSON.stringify(db)}]]]))},'전체 ZIP으로 내보내기'));
+    h('button',{class:'pri',onclick:()=>saveFile(nm+'_all.zip',zipOf([['database',F.db],['date',F.date],['dialogue',F.dlg],['map',F.map],['',[{name:'unity.json',text:JSON.stringify(unityExport(),null,2)},{name:'save.json',text:JSON.stringify(db)}]]]))},'전체 ZIP으로 내보내기'));
 }
 
 /* ---------- 시작 ---------- */
